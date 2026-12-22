@@ -301,43 +301,6 @@ def send_summary_email(to_address, summary, rtl):
         deliver(port != 465, 465 if port != 465 else 587)
 
 
-def test_email_settings():
-    """Connect and log in on each standard port WITHOUT sending anything.
-    Returns a list of (ok, text) lines saying exactly what was tried and what failed."""
-    user = get_secret("SMTP_USER")
-    password = get_secret("SMTP_PASSWORD")
-    host = str(get_secret("SMTP_HOST", "smtp.gmail.com")).strip()
-    lines = []
-    if not user or not password:
-        return [(False, "SMTP_USER or SMTP_PASSWORD is missing in the secrets.")]
-    lines.append((True, f"Settings: host={host!r}, user={user!r}, "
-                        f"password length={len(str(password))} characters "
-                        f"(a Gmail app password is 16, without spaces)."))
-    if any(c in host for c in ":/ @"):
-        lines.append((False, "SMTP_HOST looks wrong: it must be only a host name such as "
-                             "smtp.gmail.com (no port, no spaces, no https://)."))
-    context = ssl.create_default_context()
-    for use_ssl, port in ((False, 587), (True, 465)):
-        mode = "SSL" if use_ssl else "STARTTLS"
-        step = "connecting"
-        try:
-            if use_ssl:
-                server = smtplib.SMTP_SSL(host, port, timeout=15, context=context)
-            else:
-                server = smtplib.SMTP(host, port, timeout=15)
-            with server:
-                if not use_ssl:
-                    step = "starting encryption (STARTTLS)"
-                    server.starttls(context=context)
-                step = "logging in"
-                server.login(user, password)
-            lines.append((True, f"Port {port} ({mode}): connected and logged in. This works."))
-        except Exception as e:  # show the real error, that is the point of this test
-            lines.append((False, f"Port {port} ({mode}) failed while {step}: "
-                                 f"{type(e).__name__}: {e}"))
-    return lines
-
-
 def contains_crisis_words(text):
     """Return True if the text contains a crisis-related keyword."""
     return any(word in text.lower() for word in CRISIS_KEYWORDS)
@@ -436,7 +399,7 @@ def model_history():
 # ---------------------------------------------------------------------------
 STYLE = """
 <style>
-.stApp { background: linear-gradient(180deg, #EAF7F4 0%, #F6F2FF 55%, #FFF6EC 100%); color: #12263A; }
+.stApp { background: linear-gradient(180deg, #E3F6E6 0%, #D4F0D9 100%); color: #12263A; }
 header[data-testid="stHeader"] { background: transparent; }
 .block-container { padding-top: 1.5rem; max-width: 820px; }
 
@@ -516,12 +479,7 @@ with st.sidebar:
         api_key = st.text_input("Groq API key", type="password",
                                 help="Or set the GROQ_API_KEY environment variable.")
     restart_clicked = st.button("🔄 Start over", use_container_width=True)
-    with st.expander("✉️ Test email settings"):
-        st.caption("Checks the connection and login. Sends nothing.")
-        if st.button("Run test", use_container_width=True):
-            with st.spinner("Testing…"):
-                for ok, line in test_email_settings():
-                    (st.success if ok else st.error)(line)
+
 
 
 # ---------------------------------------------------------------------------
