@@ -278,10 +278,27 @@ def send_summary_email(to_address, summary, rtl):
         f"<div{style}>{html.escape(body).replace(chr(10), '<br>')}</div>", subtype="html")
     host = get_secret("SMTP_HOST", "smtp.gmail.com")
     port = int(get_secret("SMTP_PORT", 587))
-    with smtplib.SMTP(host, port, timeout=20) as server:
-        server.starttls(context=ssl.create_default_context())
-        server.login(user, get_secret("SMTP_PASSWORD"))
-        server.send_message(message)
+    password = get_secret("SMTP_PASSWORD")
+    context = ssl.create_default_context()
+
+    def deliver(use_ssl, use_port):
+        # Port 465 starts encrypted (SSL); port 587 starts plain and upgrades (STARTTLS)
+        if use_ssl:
+            server = smtplib.SMTP_SSL(host, use_port, timeout=20, context=context)
+        else:
+            server = smtplib.SMTP(host, use_port, timeout=20)
+        with server:
+            if not use_ssl:
+                server.starttls(context=context)
+            server.login(user, password)
+            server.send_message(message)
+
+    try:
+        deliver(port == 465, port)
+    except smtplib.SMTPServerDisconnected:
+        # "Connection unexpectedly closed" usually means the wrong port/encryption pair:
+        # try the other standard one before giving up.
+        deliver(port != 465, 465 if port != 465 else 587)
 
 
 def contains_crisis_words(text):
@@ -378,68 +395,90 @@ def model_history():
 
 
 # ---------------------------------------------------------------------------
-# Page and sidebar
+# Look and feel
 # ---------------------------------------------------------------------------
-st.set_page_config(page_title="MindBridge", page_icon="🌉", layout="centered")
+STYLE = """
+<style>
+.stApp { background: linear-gradient(180deg, #EAF7F4 0%, #F6F2FF 55%, #FFF6EC 100%); color: #12263A; }
+header[data-testid="stHeader"] { background: transparent; }
+.block-container { padding-top: 1.5rem; max-width: 820px; }
 
-st.title("🌉 MindBridge")
-st.subheader("Your first step towards understanding yourself")
-st.caption(
-    "Mental well-being starts with a conversation. You don't need to have the words. "
-    "Just start talking. The AI is not the therapist. It is the bridge."
+/* Hero banner */
+.mb-hero { background: linear-gradient(135deg, #17696B 0%, #3D5AFE 100%); color: #fff;
+  border-radius: 28px; padding: 28px 32px; text-align: center;
+  box-shadow: 0 12px 30px rgba(61, 90, 254, 0.25); margin-bottom: 18px; }
+.mb-hero .mb-bridge { font-size: 54px; line-height: 1; }
+.mb-hero h1 { color: #fff; margin: 6px 0 2px; font-size: 2.6rem; padding: 0; }
+.mb-hero .mb-tag { font-size: 1.25rem; font-weight: 700; margin: 0 0 8px; color: #C9F5EE; }
+.mb-hero .mb-sub { font-size: 1.02rem; margin: 0; opacity: 0.95; }
+
+/* Step tracker */
+.mb-steps { display: flex; gap: 8px; margin: 14px 0 6px; flex-wrap: wrap; }
+.mb-step { flex: 1; min-width: 120px; text-align: center; padding: 9px 6px; border-radius: 999px;
+  background: #fff; color: #6B7C8C; border: 2px solid #DCE6EA; font-weight: 700; font-size: 0.95rem; }
+.mb-step.done { background: #D7F3E3; color: #1D7A4D; border-color: #A8E2C2; }
+.mb-step.active { background: linear-gradient(135deg, #FF8A5B, #FF5F8F); color: #fff; border-color: transparent;
+  box-shadow: 0 6px 16px rgba(255, 95, 143, 0.35); }
+
+/* Chat bubbles */
+div[data-testid="stChatMessage"] { border-radius: 22px; padding: 14px 18px; margin-bottom: 10px;
+  background: #FFFFFF; border: 2px solid #CFE9E5; box-shadow: 0 4px 12px rgba(23, 105, 107, 0.07); }
+div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+  background: #FFF3D6; border-color: #FFD98A; }
+
+/* Buttons */
+.stButton > button, .stDownloadButton > button { border-radius: 16px; font-weight: 700; border: 2px solid #CFE9E5; }
+.stButton > button[kind="primary"] { background: linear-gradient(135deg, #17696B, #3D5AFE); color: #fff;
+  border: none; padding: 0.7rem 1rem; font-size: 1.1rem; box-shadow: 0 8px 18px rgba(61, 90, 254, 0.28); }
+.stButton > button:hover, .stDownloadButton > button:hover { border-color: #3D5AFE; color: #3D5AFE; }
+.stButton > button[kind="primary"]:hover { color: #fff; filter: brightness(1.08); }
+
+/* Language chips */
+button[data-testid="stBaseButton-pills"], button[data-testid="stBaseButton-pillsActive"] { border-radius: 999px; font-weight: 700; }
+
+/* Hint text and cards */
+.mb-hint { font-weight: 700; color: #17696B; margin: 8px 0 4px; }
+div[data-testid="stVerticalBlockBorderWrapper"] { border-radius: 22px; background: #FFFFFFCC; }
+.mb-foot { text-align: center; color: #6B7C8C; font-size: 0.85rem; margin-top: 18px; }
+</style>
+"""
+
+HERO = (
+    '<div class="mb-hero"><div class="mb-bridge">🌉</div><h1>MindBridge</h1>'
+    '<p class="mb-tag">Your first step towards understanding yourself</p>'
+    '<p class="mb-sub">Mental well-being starts with a conversation. '
+    "You don't need to have the words. Just start talking.</p></div>"
 )
 
+STEPS = ["💬 Talk", "🪞 Reflect", "📝 Summarize", "🤝 Connect"]
+MOODS = [("😊", "okay"), ("😟", "anxious"), ("😢", "sad"), ("😴", "tired"), ("😠", "angry"), ("🤷", "unsure")]
+
+st.set_page_config(page_title="MindBridge", page_icon="🌉", layout="centered")
+st.markdown(STYLE, unsafe_allow_html=True)
+st.markdown(HERO, unsafe_allow_html=True)
+
+# Language chips, then the voice switch, right at the top so they are easy to find
+picked = st.pills("Choose your language · اپنی زبان چنیں", list(LANGUAGES),
+                  default="English", selection_mode="single")
+speak = st.toggle("🔊 Read the replies aloud", value=True)
+language_choice = picked or st.session_state.get("language_label", "English")
+st.session_state.language_label = language_choice  # if a chip is un-ticked, keep the last language
+lang = LANGUAGES[language_choice]
+lang_code, is_rtl = lang["code"], lang["rtl"]
+if lang["beta"]:
+    st.caption("Beta: replies in this language may contain mistakes. Please ask a native speaker to check them.")
+if lang["voice_note"]:
+    st.caption(lang["voice_note"])
+
 with st.sidebar:
-    language_choice = st.radio("Language / زبان", list(LANGUAGES))
-    lang = LANGUAGES[language_choice]
-    if lang["beta"]:
-        st.caption("Beta: replies in this language may contain mistakes. "
-                   "Please ask a native speaker to check them.")
-    if lang["voice_note"]:
-        st.caption(lang["voice_note"])
-    speak = st.checkbox("🔊 Speak the replies aloud", value=True)
-    location = st.text_input("Your city/country (optional, to find support near you)")
+    st.markdown("### 🌉 MindBridge")
+    st.caption("Not a therapist. A bridge to real support.")
     api_key = get_api_key()
     if not api_key:
         # Sidebar fallback so the key is never hardcoded (handy for live demos)
         api_key = st.text_input("Groq API key", type="password",
                                 help="Or set the GROQ_API_KEY environment variable.")
-    summarize_clicked = st.button("📝 Summarize & next steps", type="primary")
-    restart_clicked = st.button("Start over")
-
-    # --- Keep the summary: download it, or email it to yourself ---
-    st.divider()
-    st.markdown("**📧 Keep your summary**")
-    saved_summary = st.session_state.get("summary")
-    if not saved_summary:
-        st.caption("Press Summarize first. Then you can download it or email it to yourself.")
-    else:
-        st.download_button("⬇️ Download summary (.txt)", data=summary_as_text(saved_summary),
-                           file_name="mindbridge-summary.txt", mime="text/plain")
-        if email_is_configured():
-            to_address = st.text_input("Your email address").strip()
-            own_address = st.checkbox("This is my own email address")
-            st.caption("Your summary is private. Only send it to an inbox that only you can read.")
-            if st.button("Email me the summary"):
-                sent = st.session_state.get("emails_sent", 0)
-                if not EMAIL_PATTERN.match(to_address):
-                    st.error("Please enter a valid email address.")
-                elif not own_address:
-                    st.error("Please tick the box to confirm this is your own address.")
-                elif sent >= MAX_EMAILS_PER_SESSION:
-                    st.error("Email limit reached for this session. You can still download it.")
-                else:
-                    try:
-                        with st.spinner("Sending..."):
-                            send_summary_email(to_address, saved_summary, lang["rtl"])
-                        st.session_state.emails_sent = sent + 1
-                        st.success("Sent! Please check your inbox (and spam folder).")
-                    except Exception as e:
-                        st.error(f"Couldn't send the email: {e}")
-        else:
-            st.caption("Emailing isn't set up on this app yet, but you can download the summary.")
-
-lang_code, is_rtl = lang["code"], lang["rtl"]
+    restart_clicked = st.button("🔄 Start over", use_container_width=True)
 
 
 # ---------------------------------------------------------------------------
@@ -457,13 +496,24 @@ def start_new_conversation():
 if restart_clicked or st.session_state.get("lang") != lang_code:
     start_new_conversation()
 
+messages = st.session_state.messages
+user_turns = sum(1 for m in messages if m["role"] == "user")
+
+# Progress: Talk -> Reflect -> Summarize -> Connect
+stage = 3 if st.session_state.get("summary") else (2 if user_turns >= 2 else (1 if user_turns >= 1 else 0))
+st.markdown(
+    '<div class="mb-steps">' + "".join(
+        f'<div class="mb-step {"done" if i < stage else ("active" if i == stage else "")}">{label}</div>'
+        for i, label in enumerate(STEPS)) + "</div>",
+    unsafe_allow_html=True,
+)
+
 
 # ---------------------------------------------------------------------------
 # Show the conversation so far
 # ---------------------------------------------------------------------------
-messages = st.session_state.messages
 for i, msg in enumerate(messages):
-    with st.chat_message(msg["role"]):
+    with st.chat_message(msg["role"], avatar="🌉" if msg["role"] == "assistant" else "🙂"):
         if is_rtl:
             st.markdown(f'<div dir="rtl" style="text-align:right">\n\n{msg["content"]}\n\n</div>',
                         unsafe_allow_html=True)
@@ -478,16 +528,73 @@ if st.session_state.get("error"):
     st.error(st.session_state.error)
     st.session_state.error = None
 
+# Not sure where to start? One tap on a feeling begins the conversation
+quick_text = None
+if user_turns == 0:
+    st.markdown('<p class="mb-hint">Not sure where to start? Tap how you feel:</p>', unsafe_allow_html=True)
+    for row in (MOODS[:3], MOODS[3:]):
+        for col, (emoji, word) in zip(st.columns(3), row):
+            if col.button(f"{emoji} {word}", key=f"mood_{word}", use_container_width=True):
+                quick_text = f"I'm feeling {word} today."
+
 
 # ---------------------------------------------------------------------------
-# Get the user's input: typed or spoken
+# Summarize button and the "keep your summary" card
+# ---------------------------------------------------------------------------
+location = ""
+summarize_clicked = False
+if user_turns >= 2:
+    location = st.text_input("📍 Your city or country (optional, to find support near you)", key="location")
+    summarize_clicked = st.button("📝 Summarize & show my next steps", type="primary", use_container_width=True)
+
+saved_summary = st.session_state.get("summary")
+if saved_summary:
+    with st.container(border=True):
+        st.markdown("#### 🌟 Keep your summary")
+        st.download_button("⬇️ Download as a text file", data=summary_as_text(saved_summary),
+                           file_name="mindbridge-summary.txt", mime="text/plain", use_container_width=True)
+        with st.expander("📧 Email it to me"):
+            if email_is_configured():
+                to_address = st.text_input("Your email address").strip()
+                own_address = st.checkbox("This is my own email address")
+                st.caption("Your summary is private. Only send it to an inbox that only you can read.")
+                if st.button("Send the summary", use_container_width=True):
+                    sent = st.session_state.get("emails_sent", 0)
+                    if not EMAIL_PATTERN.match(to_address):
+                        st.error("Please enter a valid email address.")
+                    elif not own_address:
+                        st.error("Please tick the box to confirm this is your own address.")
+                    elif sent >= MAX_EMAILS_PER_SESSION:
+                        st.error("Email limit reached for this session. You can still download it.")
+                    else:
+                        try:
+                            with st.spinner("Sending..."):
+                                send_summary_email(to_address, saved_summary, is_rtl)
+                            st.session_state.emails_sent = sent + 1
+                            st.success("Sent! Please check your inbox (and spam folder).")
+                        except Exception as e:
+                            if isinstance(e, smtplib.SMTPAuthenticationError):
+                                st.error("The email account refused the login. For Gmail, use an "
+                                         "app password (needs 2-step verification), not your normal password.")
+                            elif isinstance(e, smtplib.SMTPServerDisconnected):
+                                st.error("The email server closed the connection. Check SMTP_HOST and "
+                                         "SMTP_PORT (Gmail: smtp.gmail.com, port 587 or 465), or try "
+                                         "again later. You can still download the summary.")
+                            else:
+                                st.error(f"Couldn't send the email: {e}")
+            else:
+                st.caption("Emailing isn't set up on this app yet, but you can download the summary.")
+
+
+# ---------------------------------------------------------------------------
+# Get the user's input: tapped feeling, typed, or spoken
 # ---------------------------------------------------------------------------
 typed = st.chat_input(lang["placeholder"])
-with st.expander("🎤 Speak instead of typing / بول کر بتائیں"):
-    recording = st.audio_input("Record your message", key=f"mic_{st.session_state.mic_n}")
+with st.expander("🎤 Speak instead of typing / بول کر بتائیں", expanded=user_turns < 2):
+    recording = st.audio_input("Tap to record your message", key=f"mic_{st.session_state.mic_n}")
 
-user_text = typed
-if recording is not None and not typed:
+user_text = typed or quick_text
+if recording is not None and not user_text:
     if not api_key:
         st.session_state.error = "GROQ_API_KEY is not set, so your voice can't be understood yet."
         st.session_state.mic_n += 1
@@ -550,8 +657,4 @@ if user_text or summarize_clicked:
         st.session_state.error = f"Something went wrong while contacting the AI service: {e}"
     st.rerun()
 
-st.caption(
-    "MindBridge is not a therapist and cannot diagnose. It helps you understand what you feel "
-    "and find qualified human support. If you feel worse or overwhelmed, please talk to a "
-    "mental health professional."
-)
+st.markdown(f'<p class="mb-foot">{DISCLAIMER}</p>', unsafe_allow_html=True)
